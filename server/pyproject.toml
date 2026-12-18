@@ -1,6 +1,6 @@
 [project]
 name = "chert-api"
-version = "0.1.0"
+version = "0.1.1"
 description = "Anthropic/OpenAI-compatible API in front of the Chert engine (--serve)"
 requires-python = ">=3.13"
 dependencies = [

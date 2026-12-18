@@ -552,8 +552,11 @@ struct Server {
             E.cross_wait = O.busy;   // alone on the cards: the hand-off kernel's spin is quicker than the helper
             begin(L, G);
             pt_begin += now() - a3;
-            if (turn == 0) ++steps_since_chunk;
         }
+        // Count lane 0's turn as a step whenever a token step is in flight on either lane. A lone writer can stay on
+        // lane 1 (lane 0 then takes nothing): counting only lane 0's own steps left prompt_chunk() gated forever, so a
+        // new prompt waited for that writer to finish (seen as 30 s first-token waits for 80-token prompts).
+        if (turn == 0 && (take > 0 || O.busy)) ++steps_since_chunk;
         turn ^= 1;
     }
     // a prompt chunk (round robin over prompt slots); short ones while someone generates

@@ -23,6 +23,8 @@ import os
 import random
 import subprocess
 import time
+
+VERSION = "0.1.1"   # see CHANGELOG.md; /props reports chert-<version>-<git short hash>
 import uuid
 
 import uvicorn
@@ -592,7 +594,7 @@ def build_app(state: State) -> FastAPI:
 
     @app.get("/props")
     async def props():
-        return {"build_info": f"chert-{state.build}", "total_slots": int(state.engine.spawn_args[state.engine.spawn_args.index("--req") + 1])
+        return {"build_info": f"chert-{VERSION}-{state.build}", "version": VERSION, "total_slots": int(state.engine.spawn_args[state.engine.spawn_args.index("--req") + 1])
                 if state.engine.spawn_args and "--req" in state.engine.spawn_args else None,
                 "default_generation_settings": {"n_ctx": state.engine.ctx}, "model_alias": MODEL_NAME}
 

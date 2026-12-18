@@ -13,6 +13,8 @@ parallel capacity out of a Turing card as its memory bandwidth allows.
 **Status:** an early, working release. It runs one model, one quantization and Windows only, and it has been tested
 on one machine (below). Expect rough edges; reports from other cards are welcome (see [Contributing](CONTRIBUTING.md)).
 
+Current version: **v0.1.1** (see [CHANGELOG.md](CHANGELOG.md)).
+
 ## Speed
 
 Measured on an RTX 2080 Ti 22 GB, alone and pooled with an RTX 3080 Ti 12 GB, Windows 11. Writing speed per
