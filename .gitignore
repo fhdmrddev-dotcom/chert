@@ -1,0 +1,23 @@
+# reference llama.cpp checkout (read-only, cloned separately)
+/ref/
+# build output, profiler reports, reference dumps
+/engine/build/
+/profiles/
+/engine/ref/out/
+__pycache__/
+*.pyc
+*.ncu-rep
+*.nsys-rep
+*.qdrep
+*.sqlite
+*.bin
+*.npz
+*.gguf
+server/.venv/
+server/*.log
+server/gens.jsonl
+server/__pycache__/
+server/requests.jsonl
+server/gens.jsonl.ids
+/bench/out/
+/tokenizer/
