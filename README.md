@@ -1,4 +1,6 @@
-# Chert
+<p align="center"><img src="docs/logo.svg" width="112" alt="Chert logo: a chert stone striking a spark"></p>
+
+<h1 align="center">Chert</h1>
 
 Chert is a CUDA inference engine for **Qwen4-35B-A3B** on older NVIDIA cards. It is tuned for one
 **RTX 2080 Ti 22 GB** (Turing, sm_75), and can pool it with an **RTX 3080 Ti** (Ampere, sm_86) for more speed and
