@@ -71,6 +71,19 @@ md = [d for e, d in evs if e == "message_delta"][0]
 check("anthropic stream stop_reason", md["delta"]["stop_reason"] == "tool_use", md)
 idx = [d["index"] for e, d in evs if e in ("content_block_start", "content_block_stop")]
 check("anthropic stream indices", idx == [0, 0, 1, 1, 2, 2], idx)
+pieces = [d for e, d in evs if e == "content_block_delta" and d["delta"].get("type") == "input_json_delta"]
+check("anthropic stream tool input in pieces", len(pieces) > 1, len(pieces))
+
+# OpenAI, streaming tool call: the name first, then the arguments in pieces
+with c.stream("POST", "/v1/chat/completions", json={"model": "m", "max_tokens": 300, "stream": True,
+                                                    "messages": [{"role": "user", "content": "TOOLTEST"}],
+                                                    "tools": [{"type": "function", "function": {"name": "Bash", "parameters": TOOLS_A[0]["input_schema"]}}]}) as s:
+    evs = sse_events(s)
+tcs = [tc for _, d in evs if d != "[DONE]" and d.get("choices") for tc in (d["choices"][0]["delta"].get("tool_calls") or [])]
+fins = [d["choices"][0]["finish_reason"] for _, d in evs if d != "[DONE]" and d.get("choices") and d["choices"][0]["finish_reason"]]
+check("openai stream tool call", tcs and tcs[0]["function"]["name"] == "Bash" and tcs[0]["id"].startswith("call_")
+      and json.loads("".join(t["function"].get("arguments", "") for t in tcs)) == {"command": "ls -la", "timeout": 5000}
+      and len(tcs) > 2 and all(t["index"] == 0 for t in tcs) and fins == ["tool_calls"], tcs)
 
 # a follow-up with the tool result: rendering of assistant tool_use + user tool_result
 hist = [{"role": "user", "content": "TOOLTEST"},

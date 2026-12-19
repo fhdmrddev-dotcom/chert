@@ -2,6 +2,29 @@
 
 Chert's versions. `/props` reports the running one as `build_info: chert-<version>-<git short hash>`.
 
+## v0.1.3 (20 Dec 2026)
+
+**Tool calls stream while they are written.** A streamed reply used to hold a tool call back until its last tag, then
+send it whole; a long `Write` or `Edit` arrived all at once at the end. Now the call starts as soon as its function name
+is written (Anthropic `content_block_start` with `tool_use`, OpenAI `tool_calls` with the name), and its arguments
+follow in pieces (`input_json_delta` / `arguments` deltas): a string parameter as it is written, a typed one (number,
+boolean, object) when it is complete. The pieces join into the same arguments as before, typed from the tool's schema.
+Non-streamed replies are unchanged. Checked against the whole-call parser over 2,700 random splits of the output.
+
+**New prompts read faster while other requests write.** While a request was writing, a new prompt was read in
+512-token chunks, alternating with 4 writing steps. The default is now 2048-token chunks every 8 steps
+(`--serve-chunk`, `--serve-mix`). Measured on the pooled 2080 Ti + 3080, a fresh ~30K-token prompt arriving while
+another request writes (3 rounds each):
+
+| chunk / steps | prompt waits | reading | writer during the read |
+|---|---|---|---|
+| 512 / 4 (old) | 21.7 s | 1,367 tok/s | 19 tok/s |
+| 1024 / 4 | 18.2 s | 1,627 tok/s | 12 tok/s |
+| 2048 / 4 | 17.0 s | 1,742 tok/s | 7 tok/s |
+| **2048 / 8 (new)** | 17.2 s | 1,727 tok/s | 13 tok/s |
+
+The writer keeps ~180 tok/s before and after; the read is 4.5 s shorter, so it is back to full speed sooner.
+
 ## v0.1.2 (19 Dec 2026)
 
 **Less system RAM: Chert no longer holds the n-gram table's pages.** The n-gram (PLE) table, 10.7 GiB, is read

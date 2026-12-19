@@ -177,14 +177,21 @@ class ChatTemplate:
 # ---------------------------------------------------------------- output parser
 class OutputParser:
     """Splits the streamed output into events: ("thinking", text), ("text", text) and
-    ("tool", {"name", "arguments"}) once a tool call is complete. thinking=False: no thinking phase."""
+    ("tool", {"name", "arguments"}) once a tool call is complete. thinking=False: no thinking phase.
 
-    def __init__(self, tok: QwenTokenizer, thinking: bool, tools=None):
+    stream_tools=True also streams a call while it is written: ("tool_start", {"name"}) once its function name is
+    known, then ("tool_args", s) pieces whose concatenation is the arguments as a JSON object (a string parameter
+    is sent as it comes, a typed one when its closing tag arrives), then the usual ("tool", call) with
+    "streamed": True. A call in the JSON form ({"name": ..., "arguments": ...}) is still sent whole."""
+
+    def __init__(self, tok: QwenTokenizer, thinking: bool, tools=None, stream_tools: bool = False):
         self.TC_OPEN, self.TC_CLOSE = tok.marker["<tool_call>"], tok.marker["</tool_call>"]
         self.THINK_CLOSE = tok.marker["</think>"]
         self.THINK_OPEN = tok.marker["<think>"]
         self.mode = "think" if thinking else "text"
         self.buf = ""
+        self.stream_tools = stream_tools
+        self.ts = None          # the call being streamed: {"phase", "n", "key", ...}, or None
         self.schemas = {}
         for t in tools or []:
             f = t.get("function", t)
@@ -227,6 +234,13 @@ class OutputParser:
                     ev.append(("text", self.buf[:len(self.buf) - k]))
                     self.buf = self.buf[len(self.buf) - k:]
                 break
+            if self.stream_tools:
+                done = self._stream_tool(ev, final)
+                if done is None:
+                    break           # needs more text
+                if done:
+                    continue        # the call is closed: back to text
+                # not a streamable call: fall through and wait for the whole call
             # mode == "tool": wait for the whole call
             i = self.buf.find(self.TC_CLOSE)
             if i < 0:
@@ -246,6 +260,117 @@ class OutputParser:
             self.buf = self.buf[i + len(self.TC_CLOSE):].lstrip("\n")
             self.mode = "text"
         return ev
+
+    _FN_OPEN = re.compile(r"\s*<function=([^>\n]+)>")
+    _PARAM_OPEN = re.compile(r"\s*<parameter=([^>\n]+)>")
+
+    def _is_string(self, name: str, key: str) -> bool:
+        typ = (self.schemas.get(name, {}).get(key) or {}).get("type")
+        return typ == "string" or (isinstance(typ, list) and "string" in typ and len(typ) == 1)
+
+    def _arg(self, ev: list, piece: str) -> None:
+        self.ts["js"].append(piece)
+        ev.append(("tool_args", piece))
+
+    def _stream_tool(self, ev: list, final: bool):
+        """Advance a streamed tool call over self.buf. Returns True when the call closed (mode is text again),
+        None when more text is needed, False when this call is not in the streamable <function=...> form."""
+        CLOSE_P, END_F = "</parameter>", "</function>"
+        ts = self.ts
+        if ts is None:
+            m = self._FN_OPEN.match(self.buf)
+            if not m:
+                # still could become "<function=...>": wait, unless it is clearly something else
+                head = self.buf.lstrip()
+                if final or self.TC_CLOSE in self.buf or (head and not "<function=".startswith(head[:10]) and not head.startswith("<function=")):
+                    return False
+                return None
+            ts = self.ts = {"name": m.group(1).strip(), "phase": "between", "n": 0, "js": []}
+            self.buf = self.buf[m.end():]
+            ev.append(("tool_start", {"name": ts["name"]}))
+        while True:
+            if ts["phase"] == "end":       # after </function>: skip to </tool_call>, as the whole-call parse does
+                i = self.buf.find(self.TC_CLOSE)
+                if i >= 0 or final:
+                    return self._close_tool(ev)
+                self.buf = self.buf[-(len(self.TC_CLOSE) - 1):]
+                return None
+            if ts["phase"] == "between":
+                m = self._PARAM_OPEN.match(self.buf)
+                if m:
+                    key = m.group(1).strip()
+                    self.buf = self.buf[m.end():]
+                    ts.update(key=key, phase="str" if self._is_string(ts["name"], key) else "val", val="", lead=True)
+                    self._arg(ev, ("{" if ts["n"] == 0 else ", ") + json.dumps(key, ensure_ascii=False) + ": "
+                               + ('"' if ts["phase"] == "str" else ""))
+                    ts["n"] += 1
+                    continue
+                head = self.buf.lstrip()
+                if head.startswith(END_F):
+                    self.buf = head[len(END_F):]
+                    ts["phase"] = "end"
+                    continue
+                if head.startswith(self.TC_CLOSE) or final:
+                    return self._close_tool(ev)
+                if head and not any(x.startswith(head[:len(x)]) for x in ("<parameter=", END_F, self.TC_CLOSE)):
+                    self.buf = head[1:] if head else ""   # stray text between parameters: ignored, as the full parse does
+                    continue
+                return None
+            # inside a parameter value
+            if ts["lead"]:
+                if not self.buf and not final:
+                    return None
+                if self.buf.startswith("\n"):
+                    self.buf = self.buf[1:]
+                ts["lead"] = False
+            i = self.buf.find(CLOSE_P)
+            if i >= 0:
+                piece = self.buf[:i]
+                if piece.endswith("\n"):
+                    piece = piece[:-1]
+                self.buf = self.buf[i + len(CLOSE_P):]
+                ts["val"] += piece
+                if ts["phase"] == "str":
+                    if piece:
+                        self._arg(ev, json.dumps(piece, ensure_ascii=False)[1:-1])
+                    self._arg(ev, '"')
+                else:
+                    try:
+                        v = json.loads(ts["val"])
+                    except Exception:
+                        v = ts["val"]
+                    self._arg(ev, json.dumps(v, ensure_ascii=False))
+                ts["phase"] = "between"
+                continue
+            if final:
+                return self._close_tool(ev)
+            if ts["phase"] == "str":
+                hold = "\n" + CLOSE_P
+                k = next((n for n in range(min(len(hold) - 1, len(self.buf)), 0, -1) if hold.startswith(self.buf[-n:])), 0)
+                piece = self.buf[:len(self.buf) - k]
+                if piece:
+                    self._arg(ev, json.dumps(piece, ensure_ascii=False)[1:-1])
+                    ts["val"] += piece
+                    self.buf = self.buf[len(self.buf) - k:]
+            return None
+
+    def _close_tool(self, ev: list) -> bool:
+        ts = self.ts
+        if ts["phase"] == "str":        # cut short (max tokens): close the open string
+            self._arg(ev, '"')
+        elif ts["phase"] == "val":
+            self._arg(ev, json.dumps(ts["val"], ensure_ascii=False))
+        self._arg(ev, "{}" if ts["n"] == 0 else "}")
+        try:   # the arguments exactly as streamed, so the final event matches what the client assembled
+            args = json.loads("".join(ts["js"]))
+        except Exception:
+            args = {}
+        self.ts = None
+        i = self.buf.find(self.TC_CLOSE)
+        self.buf = self.buf[i + len(self.TC_CLOSE):].lstrip("\n") if i >= 0 else ""
+        self.mode = "text"
+        ev.append(("tool", {"name": ts["name"], "arguments": args, "streamed": True}))
+        return True
 
     _FN = re.compile(r"<function=([^>\n]+)>(.*?)(?:</function>|$)", re.S)
     _PARAM = re.compile(r"<parameter=([^>\n]+)>\n?(.*?)\n?</parameter>", re.S)

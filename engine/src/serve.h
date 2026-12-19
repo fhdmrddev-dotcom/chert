@@ -33,8 +33,8 @@ struct Server {
     Engine & E;
     Engine & T;   // last part (split): the MTP and the trunk output live there
     int nt_max, spec, port;
-    int chunk_mixed = 512;     // prompt chunk while another slot generates
-    int mix = 4;               // generation steps between two such chunks
+    int chunk_mixed = 2048;    // prompt chunk while another slot generates
+    int mix = 8;               // generation steps between two such chunks
     int ckpt_every = 32768;
     int ckpt_max = 4;          // per slot
 

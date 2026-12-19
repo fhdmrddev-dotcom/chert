@@ -24,7 +24,7 @@ import random
 import subprocess
 import time
 
-VERSION = "0.1.2"   # see CHANGELOG.md; /props reports chert-<version>-<git short hash>
+VERSION = "0.1.3"   # see CHANGELOG.md; /props reports chert-<version>-<git short hash>
 import uuid
 
 import uvicorn
@@ -382,7 +382,8 @@ class Gen:
         self.prompt_text = state.tmpl.render(msgs, tools=tools, add_generation_prompt=True, **kw)
         self.prompt = state.tok.encode_marked(self.prompt_text)
         self.thinking = not self.prompt_text.endswith(state.tok.marker["</think>"])
-        self.parser = OutputParser(state.tok, self.thinking, tools)
+        # a streamed reply also streams its tool calls while they are written (non-streamed: whole calls)
+        self.parser = OutputParser(state.tok, self.thinking, tools, stream_tools=bool(body.get("stream")))
         self.budget = budget if self.thinking else None
         self.max_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 4096)
         t = body.get("temperature")
@@ -685,7 +686,13 @@ def build_app(state: State) -> FastAPI:
                             yield ev("content_block_start", {"type": "content_block_start", "index": idx, "content_block": blk})
                         d = {"type": "thinking_delta", "thinking": s} if kind == "thinking" else {"type": "text_delta", "text": s}
                         yield ev("content_block_delta", {"type": "content_block_delta", "index": idx, "delta": d})
-                    else:
+                    elif kind == "tool_args":    # a piece of the streamed call's input JSON
+                        yield ev("content_block_delta", {"type": "content_block_delta", "index": idx, "delta": {
+                            "type": "input_json_delta", "partial_json": e[1]}})
+                    elif kind == "tool" and e[1].get("streamed"):
+                        yield ev("content_block_stop", {"type": "content_block_stop", "index": idx})
+                        cur = None
+                    else:   # tool_start (streamed call) or a whole call
                         if cur is not None:
                             if cur == "thinking":
                                 yield ev("content_block_delta", {"type": "content_block_delta", "index": idx,
@@ -696,6 +703,9 @@ def build_app(state: State) -> FastAPI:
                         has_tool = True
                         yield ev("content_block_start", {"type": "content_block_start", "index": idx, "content_block": {
                             "type": "tool_use", "id": "toolu_" + uuid.uuid4().hex[:24], "name": e[1]["name"], "input": {}}})
+                        if kind == "tool_start":
+                            cur = "tool"
+                            continue
                         yield ev("content_block_delta", {"type": "content_block_delta", "index": idx, "delta": {
                             "type": "input_json_delta", "partial_json": json.dumps(e[1]["arguments"], ensure_ascii=False)}})
                         yield ev("content_block_stop", {"type": "content_block_stop", "index": idx})
@@ -778,6 +788,13 @@ def build_app(state: State) -> FastAPI:
                         if s:
                             started_text = True
                             yield chunk({"content": s})
+                    elif e[0] == "tool_start":
+                        yield chunk({"tool_calls": [{"index": n_calls, "id": "call_" + uuid.uuid4().hex[:24], "type": "function",
+                                                     "function": {"name": e[1]["name"], "arguments": ""}}]})
+                    elif e[0] == "tool_args":
+                        yield chunk({"tool_calls": [{"index": n_calls, "function": {"arguments": e[1]}}]})
+                    elif e[1].get("streamed"):
+                        n_calls += 1
                     else:
                         yield chunk({"tool_calls": [{"index": n_calls, "id": "call_" + uuid.uuid4().hex[:24], "type": "function",
                                                      "function": {"name": e[1]["name"],

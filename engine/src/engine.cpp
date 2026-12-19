@@ -2288,7 +2288,7 @@ int main(int argc, char ** argv) {
     int gen = 16, ctx = 4096, bench_pos = -1, bench_steps = 64, top_pools = TOP_POOLS;
     int samp_test = 0, samp_topk = 20;
     int lanes = 1;
-    int serve_port = 0, serve_chunk = 512, serve_mix = 4, ckpt_every = 32768;
+    int serve_port = 0, serve_chunk = 2048, serve_mix = 8, ckpt_every = 32768;
     float samp_temp = 1.0f, samp_topp = 0.95f, samp_minp = 0.0f;
     int split = 0, dev2 = 1, pipe = 1, nt_max = 1, batch_test = 0, spec = 0, mtp_pos_off = 0;
     bool use_mtp = false;
