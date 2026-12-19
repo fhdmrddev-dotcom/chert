@@ -17,21 +17,33 @@ Current version: **v0.1.3** (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## Speed
 
-Measured on an RTX 2080 Ti 22 GB, alone and pooled with an RTX 3080 Ti 12 GB, Windows 11. Writing speed per
-request with sampling and speculative decoding (MTP), short prompts, several requests at once:
+Measured on an RTX 2080 Ti 22 GB, alone and pooled with an RTX 3080 Ti 12 GB, Windows 11. Figures are given as
+**typical – peak**: the median, and the speed one request in ten reaches or beats (90th percentile).
+
+**Writing** (per request, sampling and speculative decoding with MTP):
 
 | Setup | 1 request | 2 at once | 3 at once | 4 at once |
 |---|---|---|---|---|
-| 2080 Ti alone, 3 × 262K | 166 tok/s | 112 each | 82 each | (4 slots: 65 each) |
-| 2080 Ti + 3080 Ti pooled, 4 × 262K | 185 tok/s | 144 each | 108 each | 96 each |
+| Benchmark, 2080 Ti alone, 3 × 262K, short prompts | 166 tok/s | 112 each | 82 each | (4 slots: 65 each) |
+| Benchmark, pooled, 4 × 262K, short prompts | 185 tok/s | 144 each | 108 each | 96 each |
+| **Daily use, pooled** (40 h of Claude Code agents, 2,437 requests) | **174 – 220 tok/s** | **139 – 167 each** | **102 – 144 each** | rare |
 
-- In daily use (40 hours of Claude Code agent work, 2,437 requests, pooled): median 174 tok/s for one request,
-  139 each with 2 at once, 102 each with 3. Context barely matters: 168 tok/s on prompts over 128K tokens.
-- Writing without speculation: ~134 tok/s at 32K context, ~130 at 128K. With MTP: 206–284 tok/s on code, 163–209
-  on prose (one request, greedy).
-- Prompt reading: ~3,000 tok/s at 4K, ~2,500 at 128K. A follow-up turn reads only its new tokens (0.4–0.5 s for 1K).
-  A new 30K-token prompt that arrives while another request writes reads at ~1,700 tok/s (pooled).
-- Output with speculation is identical to plain greedy decoding, and matches a NumPy reference of the model.
+Context length barely matters in daily use: 168 tok/s typical on prompts over 128K tokens. One request, greedy:
+134 tok/s without speculation at 32K context, 206–284 with MTP on code, 163–209 on prose.
+
+**Reading a new prompt:**
+
+| Setup | Speed |
+|---|---|
+| Benchmark, 2080 Ti alone, empty cache, nothing else running | 3,077 tok/s at 4K, 2,945 at 16K, 2,700 at 64K, 2,500 at 128K |
+| **Daily use, pooled** (Chert's request log) | **1,150 – 1,650 tok/s**, at most ~1,850 |
+| Pooled, a 30K-token prompt while another request writes (v0.1.3) | ~1,700 tok/s (was ~1,370 before v0.1.3) |
+
+Daily use reads more slowly than the benchmark. The prompts are short (typically ~3K new tokens on top of a cached
+history, so each request's fixed costs weigh more), other requests are active, and the prompt passes through both
+cards. How much each of these costs is not measured yet. A follow-up turn reads only its new tokens: 0.4–0.5 s for
+1K after 15K–130K tokens of history. Output with speculation is identical to plain greedy decoding, and matches a
+NumPy reference of the model.
 
 How the engine works, how these were measured, and what was tried: [docs/DESIGN.md](docs/DESIGN.md).
 
