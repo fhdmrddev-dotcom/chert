@@ -132,7 +132,7 @@ that also drives a display.
 - MTP speculative decoding across all generating requests in one step, sampling on the GPU
 - chunked prompt reading on Turing's int8 tensor cores; 2048-token chunks between every 8 of other requests' steps
 - prefix cache per slot with GDN state checkpoints, so follow-up turns read only their new tokens
-- thinking levels, tool calls and streaming in both API formats; llama.cpp-style `/slots`, `/props` and `/health`
+- thinking levels, tool calls and streaming in both API formats (a tool call streams while it is written); llama.cpp-style `/slots`, `/props` and `/health`
 - the n-gram table read from the memory-mapped GGUF (`--ple-map`, default; ~1.3 GB of RAM at start, and at most
   1 GiB of table pages held after that), or pinned in RAM (`--ple-pin`, 12.4 GB)
 
