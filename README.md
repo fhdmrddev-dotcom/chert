@@ -25,9 +25,12 @@ request with sampling and speculative decoding (MTP), short prompts, several req
 | 2080 Ti alone, 3 × 262K | 166 tok/s | 112 each | 82 each | (4 slots: 65 each) |
 | 2080 Ti + 3080 Ti pooled, 4 × 262K | 185 tok/s | 144 each | 108 each | 96 each |
 
+- In daily use (40 hours of Claude Code agent work, 2,437 requests, pooled): median 174 tok/s for one request,
+  139 each with 2 at once, 102 each with 3. Context barely matters: 168 tok/s on prompts over 128K tokens.
 - Writing without speculation: ~134 tok/s at 32K context, ~130 at 128K. With MTP: 206–284 tok/s on code, 163–209
   on prose (one request, greedy).
 - Prompt reading: ~3,000 tok/s at 4K, ~2,500 at 128K. A follow-up turn reads only its new tokens (0.4–0.5 s for 1K).
+  A new 30K-token prompt that arrives while another request writes reads at ~1,700 tok/s (pooled).
 - Output with speculation is identical to plain greedy decoding, and matches a NumPy reference of the model.
 
 How the engine works, how these were measured, and what was tried: [docs/DESIGN.md](docs/DESIGN.md).
@@ -112,6 +115,7 @@ Without uv: `python -m venv server\.venv`, then
 | `--spec 3 --mtp` | speculative decoding with the model's own MTP layer, up to 3 draft tokens |
 | `--draft-vocab 65536 --draft-rank FILE` | drafts only from the 64K most likely tokens; `engine\ref\draftvocab.py` builds the ranking file. Optional: without it the first 64K token ids are used, and fewer drafts are accepted |
 | `--pchunk 2048` | prompt chunk size |
+| `--serve-chunk 2048 --serve-mix 8` | while other requests write: the prompt chunk size, and their writing steps between two chunks (the defaults) |
 | `--split K --dev2 1 --lanes 2` | pooled mode (below) |
 
 API options (before the `--`): `--alias NAME` (the model name clients see, default `qwen4-chert`), `--host`
