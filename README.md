@@ -13,7 +13,7 @@ parallel capacity out of a Turing card as its memory bandwidth allows.
 **Status:** an early, working release. It runs one model, one quantization and Windows only, and it has been tested
 on one machine (below). Expect rough edges; reports from other cards are welcome (see [Contributing](CONTRIBUTING.md)).
 
-Current version: **v0.1.1** (see [CHANGELOG.md](CHANGELOG.md)).
+Current version: **v0.1.2** (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## Speed
 
@@ -41,7 +41,8 @@ How the engine works, how these were measured, and what was tried: [docs/DESIGN.
 - **Optional second card** for pooled mode: an sm_86 card with ~10 GB free (tested: RTX 3080 Ti 12 GB).
 - **NVIDIA driver R580 or newer** (CUDA 13).
 - **32 GB of system RAM** or more. The n-gram (PLE) table, 10.7 GiB, is read from the memory-mapped model file each
-  step, so it should stay in the OS file cache.
+  step, so it should stay in the OS file cache. Chert keeps at most 1 GiB of it in its own working set
+  (`CHERT_PLE_WS_MB`, 0 = no limit); the rest stays in Windows' standby cache, which counts as available memory.
 - **The model files on an internal SSD.** A USB drive is too slow for the per-step table reads.
 - To build: the **CUDA 13 toolkit** and **Visual Studio 2022** (or its Build Tools) with the C++ workload.
 - For the API: **Python 3.13** and [uv](https://docs.astral.sh/uv/) (or pip).
@@ -132,8 +133,8 @@ that also drives a display.
 - chunked prompt reading on Turing's int8 tensor cores; 512-token chunks between other requests' steps
 - prefix cache per slot with GDN state checkpoints, so follow-up turns read only their new tokens
 - thinking levels, tool calls and streaming in both API formats; llama.cpp-style `/slots`, `/props` and `/health`
-- the n-gram table read from the memory-mapped GGUF (`--ple-map`, default; ~1.3 GB of RAM at start), or pinned in
-  RAM (`--ple-pin`, 12.4 GB)
+- the n-gram table read from the memory-mapped GGUF (`--ple-map`, default; ~1.3 GB of RAM at start, and at most
+  1 GiB of table pages held after that), or pinned in RAM (`--ple-pin`, 12.4 GB)
 
 ## Documentation
 

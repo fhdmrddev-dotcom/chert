@@ -24,7 +24,7 @@ import random
 import subprocess
 import time
 
-VERSION = "0.1.1"   # see CHANGELOG.md; /props reports chert-<version>-<git short hash>
+VERSION = "0.1.2"   # see CHANGELOG.md; /props reports chert-<version>-<git short hash>
 import uuid
 
 import uvicorn

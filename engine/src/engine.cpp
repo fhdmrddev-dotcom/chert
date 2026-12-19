@@ -131,6 +131,48 @@ static constexpr int N_VOCAB = 248320;
 static constexpr int TOP_POOLS = 512;
 static constexpr int MAX_CHUNKS = 33;  // ceil((4*512 + 3) / 64)
 
+// --ple-map reads each step's PLE rows through the file mapping. Every page it touches stays in this process's
+// working set, and the rows are spread by a hash, so within hours nearly the whole 10.7 GiB table is resident and
+// Windows counts it as in use (it showed as 1.8 GB free RAM on a 64 GB machine). The pages are clean file pages:
+// taking them out of the working set moves them to the standby cache, where they still serve a re-read as a soft
+// fault (microseconds) but count as available and are the first memory Windows reuses. This thread does that
+// whenever the file-backed part of the working set has grown by CHERT_PLE_WS_MB (default 1024; 0 turns it off).
+struct ChertPmc2 {   // PROCESS_MEMORY_COUNTERS_EX2 (Windows 10 1809+), spelled out so older SDK headers build
+    DWORD cb, PageFaultCount;
+    SIZE_T PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+        QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage,
+        PrivateWorkingSetSize;
+    ULONG64 SharedCommitUsage;
+};
+extern "C" __declspec(dllimport) BOOL WINAPI K32GetProcessMemoryInfo(HANDLE, void *, DWORD);
+static std::atomic<long long> g_ple_trims{0}, g_ple_trim_mb{0};
+static long long shared_ws_bytes() {
+    ChertPmc2 m{};
+    m.cb = sizeof m;
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof m)) return -1;
+    return (long long) m.WorkingSetSize - (long long) m.PrivateWorkingSetSize;
+}
+static void start_ple_trimmer(const uint8_t * data, size_t bytes) {
+    const long long budget = (chert_env("PLE_WS_MB") ? atoll(chert_env("PLE_WS_MB")) : 1024) << 20;
+    if (budget <= 0) { printf("[chert] PLE pages stay in the working set (CHERT_PLE_WS_MB=0)\n"); return; }
+    if (shared_ws_bytes() < 0) { printf("[chert] no working-set counters; PLE pages stay resident\n"); return; }
+    const uintptr_t a = (uintptr_t) data & ~(uintptr_t) 4095;
+    const size_t n = (((uintptr_t) data + bytes + 4095) & ~(uintptr_t) 4095) - a;
+    std::thread([a, n, budget] {
+        long long floor = shared_ws_bytes();
+        for (;;) {
+            Sleep(1000);
+            const long long s = shared_ws_bytes();
+            if (s < 0 || s - floor <= budget) continue;
+            VirtualUnlock((void *) a, n);   // pages not locked: removed from the working set (returns FALSE by design)
+            floor = shared_ws_bytes();
+            ++g_ple_trims;
+            g_ple_trim_mb += (s - floor) >> 20;
+        }
+    }).detach();
+    printf("[chert] PLE pages leave the working set past %lld MiB (to the standby cache)\n", budget >> 20);
+}
+
 static int g_ple_map = 1;   // --ple-map (default): PLE rows from the mapped file; --ple-pin: whole table pinned
 
 struct Engine {
@@ -453,6 +495,7 @@ struct Engine {
         ple_map = g_ple_map;
         if (owns(1) && ple_map) {
             printf("[chert] PLE table %.2f GiB read from the mapped file per step (--ple-map)\n", ple_table->nbytes / 1073741824.0);
+            start_ple_trimmer(ple_table->data, ple_table->nbytes);
         } else if (owns(1)) {
             auto t0 = std::chrono::steady_clock::now();
             if (cudaHostAlloc(&ple_host, ple_table->nbytes, cudaHostAllocMapped) == cudaSuccess) {
@@ -482,9 +525,16 @@ struct Engine {
             if (!wanted(kv.first)) continue;
             if (embd_host && kv.first == "token_embd.weight") {
                 const GTensor & t = kv.second;
+                // one pinned copy serves both cards: it is portable and mapped, so the second part maps the first
+                // part's copy instead of pinning another 0.95 GiB
+                static void * shared_hp = nullptr;
+                static size_t shared_bytes = 0;
                 void * hp = nullptr;
-                if (cudaHostAlloc(&hp, t.nbytes, cudaHostAllocMapped | cudaHostAllocPortable) == cudaSuccess &&
-                    g1->read_range(g1->file_offset(t.data), hp, t.nbytes)) {
+                const bool reuse = shared_hp && shared_bytes == t.nbytes;
+                if (reuse) hp = shared_hp;
+                if (reuse || (cudaHostAlloc(&hp, t.nbytes, cudaHostAllocMapped | cudaHostAllocPortable) == cudaSuccess &&
+                              g1->read_range(g1->file_offset(t.data), hp, t.nbytes))) {
+                    if (!reuse) { shared_hp = hp; shared_bytes = t.nbytes; }
                     DT d;
                     void * dp = nullptr;
                     CK(cudaHostGetDevicePointer(&dp, hp, 0));
@@ -493,7 +543,8 @@ struct Engine {
                     d.row_bytes = t.row_bytes; d.nbytes = t.nbytes;
                     w[t.name] = d;
                     embd_hostp = hp;
-                    printf("[chert] token embedding %.2f GiB in pinned host RAM\n", t.nbytes / 1073741824.0);
+                    printf(reuse ? "[chert] token embedding: the pinned copy above, mapped into this GPU too\n"
+                                 : "[chert] token embedding %.2f GiB in pinned host RAM\n", t.nbytes / 1073741824.0);
                     continue;
                 }
                 cudaGetLastError();

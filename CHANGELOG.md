@@ -2,6 +2,20 @@
 
 Chert's versions. `/props` reports the running one as `build_info: chert-<version>-<git short hash>`.
 
+## v0.1.2 (19 Dec 2026)
+
+**Less system RAM: Chert no longer holds the n-gram table's pages.** The n-gram (PLE) table, 10.7 GiB, is read
+through the memory-mapped model file, and its rows are spread by a hash, so every page Chert touched stayed in its
+working set: within a few hours of use nearly the whole table, which Windows counts as memory in use. On a 64 GB machine
+also running another engine, available memory fell to 1.8 GB. Chert now hands the table's pages back to Windows'
+standby cache whenever it holds more than 1 GiB of them (`CHERT_PLE_WS_MB`, 0 = no limit). The pages stay cached, so
+a re-read costs microseconds, but they count as available and Windows can reuse them at once. Measured with 12 fresh
+14K–49K-token prompts: the table pages held stayed under 1.1 GB (3.4 GB and growing without the limit); prompt
+reading 1,812 tok/s vs 1,820 and writing 168 vs 171 tok/s.
+
+**One pinned copy of the token embedding for both cards.** In pooled mode each card pinned its own 0.95 GiB copy;
+the second card now maps the first card's copy. Replies at temperature 0 are word-for-word the same as v0.1.1.
+
 ## v0.1.1 (19 Dec 2026)
 
 **Fix: a new prompt could wait for another request to finish (two cards, pooled).** With two pipelined lanes, prompt
